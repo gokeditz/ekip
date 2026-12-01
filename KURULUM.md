@@ -95,7 +95,11 @@ powershell -ExecutionPolicy Bypass -File dagitim\guncelleme-paketle.ps1 -Surum 1
 
 ## 4. Arkadaşlara dağıtım
 
-Arkadaşlarına şu linki gönder (her zaman en son sürümü indirir):
+Arkadaşlarına kurulum dosyasının linkini gönder (küçük bir dosya; çalıştırınca en son sürümü indirip kurar,
+Başlat menüsüne ve masaüstüne kısayol ekler, "Programlar ve Özellikler"den kaldırılabilir):
+`https://github.com/gokeditz/ekip/releases/latest/download/Uygulama-Kurulum.exe`
+
+Kurulumsuz (zip) isteyen olursa:
 `https://github.com/gokeditz/ekip/releases/latest/download/Uygulama-Windows.zip`
 
 Zip'i bir klasöre açıp `Uygulama.exe`'yi çalıştırsınlar. .NET kurmalarına gerek yok,

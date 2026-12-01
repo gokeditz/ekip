@@ -42,10 +42,16 @@ jobs:
             -IndirmeTabani "https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}"
           Move-Item yayin/guncelleme/Uygulama-Windows.zip Uygulama-Windows.zip
 
+      - name: Kurulum dosyası (Uygulama-Kurulum.exe, son sürümü kendisi indirir)
+        shell: pwsh
+        run: |
+          dotnet build Ekip.Kurulum -c Release -nologo -v q
+          Copy-Item Ekip.Kurulum/bin/Release/net48/Uygulama-Kurulum.exe Uygulama-Kurulum.exe
+
       - name: Release oluştur
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "${{ github.ref_name }}" --title "Uygulama ${{ github.ref_name }}" --generate-notes `
-            Uygulama-Windows.zip "yayin/guncelleme/Uygulama-${{ steps.surum.outputs.no }}.zip" yayin/guncelleme/son.json
+            Uygulama-Kurulum.exe Uygulama-Windows.zip "yayin/guncelleme/Uygulama-${{ steps.surum.outputs.no }}.zip" yayin/guncelleme/son.json
