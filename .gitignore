@@ -489,3 +489,6 @@ veri/
 
 # Yayın çıktıları
 yayin/
+
+# KÃ¶k klasÃ¶re bÄ±rakÄ±lan derlenmiÅŸ dosyalar depoya girmesin
+/*.exe
