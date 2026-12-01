@@ -478,6 +478,7 @@ public partial class AnaForm : TemaliForm
         m.Ekle("Profili düzenle", () => AyarlariAc(AyarlarSayfasi.Sekme.Profil));
         m.Ekle("Kimliğimi kopyala", KimligiKopyala);
         m.Ekle("Kısayollar", () => AyarlariAc(AyarlarSayfasi.Sekme.Kisayollar));
+        m.Ekle("Mini sohbeti bir pencereye sabitle…", () => BeginInvoke(() => MiniPencereSec(new Point(ekranAlani.Left, ekranAlani.Top - Tema.S(8)))));
         m.Ekle("Çıkış yap", () => CikisYapildi?.Invoke(), Tema.Hata);
         m.Closed += (_, _) => BeginInvoke(m.Dispose);
         m.Show(new Point(ekranAlani.Left, ekranAlani.Top), ToolStripDropDownDirection.AboveRight);

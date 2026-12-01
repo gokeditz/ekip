@@ -151,21 +151,74 @@ public partial class AnaForm
         long? dm = sekme == OverlayFormu.Sekme.Dm ? _overlay.DmKisi?.Id : null;
         bool zatenSabitli = _overlay.SabitliMi?.Invoke(sekme, dm) == true;
         MiniKapat();
-        if (!zatenSabitli)
-        {
-            _miniParti = sekme == OverlayFormu.Sekme.Parti;
-            _miniDm = dm;
-            _miniOyun = _oyunPenceresi;
-            MiniOlustur();
-            MiniYenile();
-            _mini!.Show();
-            _mini.EtkilesimAyarla(true); // Overlay açık: taşınabilir, boyutlanabilir.
-            _mini.EnUsteGetir();
-            _miniIzleyici = new OnPencereIzleyici();
-            _miniIzleyici.Degisti += h => { if (!OverlayAcik) MiniGorunurluk(h); };
-            if (dm is { } d) { _ = _depo.Ac(Dm(d)); _depo.GoruntuleniyorsaOkundu(Dm(d)); } // Sabitlenen DM artık gözünün önünde.
-        }
+        if (!zatenSabitli) MiniSabitle(_oyunPenceresi, sekme == OverlayFormu.Sekme.Parti, dm, duzenlenebilir: true);
         _overlay.SabitDurumunuYenile();
+    }
+
+    // Mini sohbeti (parti ya da bir DM) verilen pencerenin üstüne kilitler.
+    private void MiniSabitle(IntPtr pencere, bool parti, long? dm, bool duzenlenebilir)
+    {
+        MiniKapat();
+        _miniParti = parti;
+        _miniDm = dm;
+        _miniOyun = pencere;
+        MiniOlustur();
+        MiniYenile();
+        if (_mini is null) return;
+        _mini.Show();
+        _mini.EtkilesimAyarla(duzenlenebilir); // Overlay açıkken taşınabilir, boyutlanabilir.
+        _mini.EnUsteGetir();
+        _miniIzleyici = new OnPencereIzleyici();
+        _miniIzleyici.Degisti += h => { if (!OverlayAcik) MiniGorunurluk(h); };
+        if (dm is { } d) { _ = _depo.Ac(Dm(d)); _depo.GoruntuleniyorsaOkundu(Dm(d)); } // Sabitlenen DM artık gözünün önünde.
+        // Bazı oyunlar kendini sürekli en üste alır: sabitlendiği pencere öndeyken mini sohbeti tekrar tekrar üste al.
+        _miniUstte ??= new System.Windows.Forms.Timer { Interval = 400 };
+        _miniUstte.Tick -= MiniUstteTut;
+        _miniUstte.Tick += MiniUstteTut;
+        _miniUstte.Start();
+        if (!duzenlenebilir) MiniGorunurluk(Pencereler.OnPencere());
+    }
+
+    private System.Windows.Forms.Timer? _miniUstte;
+
+    private void MiniUstteTut(object? s, EventArgs e)
+    {
+        if (_mini is null) { _miniUstte?.Stop(); return; }
+        if (_mini.Visible && !_miniYaziyor) _mini.EnUsteGetir();
+    }
+
+    // "Mini sohbeti bir pencereye sabitle…": önce açık pencerelerden biri, sonra hangi sohbet seçilir.
+    private void MiniPencereSec(Point ekranNoktasi)
+    {
+        var pencereler = Pencereler.Listele();
+        var m = new KoyuMenu();
+        if (pencereler.Count == 0) m.Ekle("Açık pencere bulunamadı", () => { }).Enabled = false;
+        foreach (var p in pencereler.Take(20))
+        {
+            var baslik = p.Baslik.Length > 48 ? p.Baslik[..46] + "…" : p.Baslik;
+            var hwnd = p.Hwnd;
+            m.Ekle($"{baslik}  ·  {p.Surec}", () => BeginInvoke(() => MiniSohbetSec(hwnd, ekranNoktasi)));
+        }
+        if (_mini != null) { m.Ayirici(); m.Ekle("Mini sohbeti kapat", () => { MiniKapat(); _overlay?.SabitDurumunuYenile(); }, Tema.Hata); }
+        m.Closed += (_, _) => BeginInvoke(m.Dispose);
+        m.Show(ekranNoktasi);
+    }
+
+    private void MiniSohbetSec(IntPtr pencere, Point ekranNoktasi)
+    {
+        var m = new KoyuMenu();
+        if (_parti != null) m.Ekle($"Parti sohbeti ({_parti.Uyeler.Count} kişi)", () => MiniSabitle(pencere, parti: true, dm: null, duzenlenebilir: false));
+        var dmler = _sohbetler.Select(x => x.Karsi).Concat(_liste.Arkadaslar).DistinctBy(p => p.Id).Take(12).ToList();
+        if (_parti != null && dmler.Count > 0) m.Ayirici();
+        foreach (var p in dmler)
+        {
+            var id = p.Id;
+            m.Ekle(p.GorunenAd, () => MiniSabitle(pencere, parti: false, dm: id, duzenlenebilir: false), resim: KoyuMenu.Nokta(Cizim.DurumRengi(p.Durum)));
+        }
+        if (_parti is null && dmler.Count == 0) m.Ekle("Sabitlenecek sohbet yok (parti kur ya da arkadaş ekle)", () => { }).Enabled = false;
+        m.Closed += (_, _) => BeginInvoke(m.Dispose);
+        m.Show(ekranNoktasi);
+        Bildir($"Mini sohbet bu pencere öndeyken görünecek. Yazmak için {_miniTusu}.", hata: false);
     }
 
     private bool _miniYaziyor;
@@ -410,6 +463,7 @@ public partial class AnaForm
     {
         var menu = new KoyuMenu();
         menu.Ekle("Uygulamayı aç", PencereyiAc);
+        menu.Ekle("Mini sohbeti bir pencereye sabitle…", () => BeginInvoke(() => MiniPencereSec(Cursor.Position)));
         menu.Ayirici();
         menu.Ekle("Çıkış", () => { _gercektenKapat = true; Close(); }, Tema.Hata);
         _tepsi = new NotifyIcon { Icon = Tema.Ikon, Text = Tema.UygulamaAdi, Visible = true, ContextMenuStrip = menu };
