@@ -128,6 +128,10 @@ public sealed class KlavyeKancasi : IDisposable
     private readonly ManualResetEventSlim _hazir = new();
     public Func<Keys, bool, bool, bool, bool>? TusBasildi { get; set; } // (tuş, ctrl, alt, shift) → yut?
 
+    // Her tuş basışında TusBasildi'den ÖNCE çağrılır (Enter/Backspace dahil, karakter karşılığıyla). true → tuş yutulur.
+    // Overlay açıkken yazılanları oyuna değil overlay'e vermek için.
+    public Func<Keys, bool, bool, bool, char?, bool>? HerTus { get; set; }
+
     private static readonly TimeSpan YenidenKur = TimeSpan.FromMinutes(2);
 
     public KlavyeKancasi()
@@ -166,11 +170,11 @@ public sealed class KlavyeKancasi : IDisposable
         if (kod >= 0 && (wParam == 0x100 || wParam == 0x104) /*KEYDOWN, SYSKEYDOWN*/)
         {
             var tus = (Keys)Marshal.ReadInt32(lParam);
+            int tarama = Marshal.ReadInt32(lParam, 4);
+            bool ctrl = (GetAsyncKeyState(0x11) & 0x8000) != 0, alt = (GetAsyncKeyState(0x12) & 0x8000) != 0, shift = (GetAsyncKeyState(0x10) & 0x8000) != 0;
+            if (HerTus != null && HerTus(tus, ctrl, alt, shift, Karakter(tus, tarama, ctrl, alt, shift)) == true) return 1;
             if (tus == Keys.Escape || !Kisayol.Gecersiz(tus))
-            {
-                bool ctrl = (GetAsyncKeyState(0x11) & 0x8000) != 0, alt = (GetAsyncKeyState(0x12) & 0x8000) != 0, shift = (GetAsyncKeyState(0x10) & 0x8000) != 0;
                 if (TusBasildi?.Invoke(tus, ctrl, alt, shift) == true) return 1;
-            }
         }
         return CallNextHookEx(_kanca, kod, wParam, lParam);
     }
@@ -182,6 +186,26 @@ public sealed class KlavyeKancasi : IDisposable
         _iplik.Join(1000);
         _hazir.Dispose();
     }
+
+    // Tuşun klavye düzenine göre karakteri (Türkçe Q/F dahil). Shift/AltGr/CapsLock hesaba katılır.
+    private static char? Karakter(Keys tus, int tarama, bool ctrl, bool alt, bool shift)
+    {
+        var durum = new byte[256];
+        if (shift) durum[0x10] = 0x80;
+        if (ctrl) { durum[0x11] = 0x80; durum[0xA2] = 0x80; }
+        if (alt) { durum[0x12] = 0x80; durum[0xA5] = 0x80; }
+        if ((GetKeyState(0x14) & 1) != 0) durum[0x14] = 1; // CapsLock
+        var sb = new System.Text.StringBuilder(4);
+        var duzen = GetKeyboardLayout(GetWindowThreadProcessId(GetForegroundWindow(), IntPtr.Zero));
+        int n = ToUnicodeEx((uint)tus, (uint)tarama, durum, sb, sb.Capacity, 4 /*klavye durumunu değiştirme*/, duzen);
+        return n == 1 ? sb[0] : null;
+    }
+
+    [DllImport("user32.dll")] private static extern short GetKeyState(int vk);
+    [DllImport("user32.dll")] private static extern IntPtr GetKeyboardLayout(uint thread);
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr h, IntPtr pid);
+    [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int ToUnicodeEx(uint vk, uint scan, byte[] state, System.Text.StringBuilder sb, int n, uint flags, IntPtr layout);
 
     [StructLayout(LayoutKind.Sequential)]
     private struct MSG { public IntPtr hwnd; public uint message; public IntPtr wParam, lParam; public uint time; public int x, y; }
@@ -297,15 +321,13 @@ public class OverlayFormu : Form
         _saat.Tick += (_, _) => _ust.Invalidate();
     }
 
+    // Overlay odak ÇALMAZ (WS_EX_NOACTIVATE): oyun/öndeki pencere önde kalır, arka plana düşmez, küçülmez.
+    // Fare tıklamaları overlay'e gelir; klavye ise klavye kancasından TusIlet ile yazı kutusuna aktarılır.
+    protected override bool ShowWithoutActivation => true;
+
     protected override CreateParams CreateParams
     {
-        get { var cp = base.CreateParams; cp.ExStyle |= 0x80 /*TOOLWINDOW*/ | 0x8 /*TOPMOST*/; return cp; }
-    }
-
-    protected override void OnKeyDown(KeyEventArgs e)
-    {
-        base.OnKeyDown(e);
-        if (e.KeyCode == Keys.Escape) { e.Handled = e.SuppressKeyPress = true; KapatIstendi?.Invoke(); }
+        get { var cp = base.CreateParams; cp.ExStyle |= 0x80 /*TOOLWINDOW*/ | 0x8 /*TOPMOST*/ | 0x08000000 /*NOACTIVATE*/; return cp; }
     }
 
     public void Ac(Rectangle ekran, string oyunBasligi)
@@ -315,10 +337,53 @@ public class OverlayFormu : Form
         _saat.Start();
         SekmeyiGoster();
         if (!Visible) Show();
-        Pencereler.OneGetir(Handle);
-        Activate();
-        (Secili == Sekme.Parti && _parti.Visible ? _parti : _dm).Odaklan();
+        SetWindowPos(Handle, new IntPtr(-1) /*TOPMOST*/, 0, 0, 0, 0, 0x1 | 0x2 | 0x10 /*NOSIZE|NOMOVE|NOACTIVATE*/ | 0x40 /*SHOWWINDOW*/);
+        ClipCursor(IntPtr.Zero); // Oyun fareyi kendi penceresine hapsettiyse serbest bırak.
+        _sanalOdak = null;
     }
+
+    // ---- Klavye (overlay odak almadığı için tuşlar kancadan gelir) ----
+
+    private TextBoxBase? _sanalOdak;
+
+    protected override void OnControlAdded(ControlEventArgs e) { base.OnControlAdded(e); TiklamaIzle(e.Control!); }
+
+    // Tıklanan yazı kutusu "sanal odak" olur: yazılanlar oraya gider.
+    private void TiklamaIzle(Control c)
+    {
+        if (c is TextBoxBase t) t.MouseDown += (_, _) => _sanalOdak = t;
+        c.ControlAdded += (_, e) => TiklamaIzle(e.Control!);
+        foreach (Control alt in c.Controls) TiklamaIzle(alt);
+    }
+
+    private TextBoxBase? Hedef()
+    {
+        if (_sanalOdak is { IsDisposed: false, Visible: true } t && t.FindForm() == this) return t;
+        var kok = Secili == Sekme.Parti && _parti.Visible ? (Control)_parti : _dm;
+        return kok.Visible ? IlkYaziKutusu(kok) : null;
+    }
+
+    private static TextBoxBase? IlkYaziKutusu(Control c)
+    {
+        if (c is TextBoxBase t && t.Visible && !t.ReadOnly) return t;
+        foreach (Control alt in c.Controls) if (IlkYaziKutusu(alt) is { } b) return b;
+        return null;
+    }
+
+    // Kancadan gelen tuşu yazı kutusuna ilet (pencere mesajı olarak: kutu odakta olmasa da işler).
+    public void TusIlet(Keys tus, char? karakter)
+    {
+        if (Hedef() is not { } t) return;
+        var tl = (IntPtr)(int)tus;
+        PostMessage(t.Handle, 0x0100 /*WM_KEYDOWN*/, tl, IntPtr.Zero);
+        if (karakter is { } c && tus != Keys.Enter) PostMessage(t.Handle, 0x0102 /*WM_CHAR*/, (IntPtr)c, IntPtr.Zero);
+        PostMessage(t.Handle, 0x0101 /*WM_KEYUP*/, tl, IntPtr.Zero);
+        t.Invalidate();
+    }
+
+    [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint f);
+    [DllImport("user32.dll")] private static extern bool ClipCursor(IntPtr r);
+    [DllImport("user32.dll")] private static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
 
     public void Kapat()
     {

@@ -13,6 +13,7 @@ public partial class AnaForm
 
     private OverlayPerdesi? _perde;
     private OverlayFormu? _overlay;
+    private OnPencereIzleyici? _overlayIzleyici;
     private IntPtr _oyunPenceresi;
     private KlavyeKancasi? _kanca;
     private NotifyIcon? _tepsi;
@@ -44,19 +45,20 @@ public partial class AnaForm
         _canli.BaglantiDegisti += async bagli => { if (bagli) PartiAyarla(await _canli.PartiDurumum()); };
 
         KisayollariYukle();
-        _kanca = new KlavyeKancasi { TusBasildi = TusBasildi };
+        _kanca = new KlavyeKancasi { TusBasildi = TusBasildi, HerTus = OverlayaTus };
         TepsiKur();
     }
 
     // ---- Kısayollar ----
 
-    private Kisayol _overlayTusu = Kisayol.VarsayilanOverlay, _miniTusu = Kisayol.VarsayilanMini;
+    private Kisayol _overlayTusu = Kisayol.VarsayilanOverlay, _miniTusu = Kisayol.VarsayilanMini, _miniHedefTusu = Kisayol.VarsayilanMiniHedef;
     private bool _kisayolYakalaniyor; // Ayarlar'da yeni tuş seçilirken kısayollarımız sussun.
 
     public void KisayollariYukle()
     {
         _overlayTusu = Kisayol.Coz(_ayarlar.OverlayTusu, Kisayol.VarsayilanOverlay);
         _miniTusu = Kisayol.Coz(_ayarlar.MiniTusu, Kisayol.VarsayilanMini);
+        _miniHedefTusu = Kisayol.Coz(_ayarlar.MiniHedefTusu, Kisayol.VarsayilanMiniHedef);
         _kenar.OverlayTusu = _overlayTusu.ToString();
         if (_overlay != null) _overlay.TusYazisi = _overlayTusu.ToString();
         if (_mini != null) { _mini.TusYazisi = _miniTusu.ToString(); _mini.Invalidate(); }
@@ -82,6 +84,7 @@ public partial class AnaForm
         }
         if (Eslesir(_overlayTusu, tus, ctrl, alt, shift)) return OverlayTusuBasildi();
         if (Eslesir(_miniTusu, tus, ctrl, alt, shift)) return MiniTusuBasildi();
+        if (Eslesir(_miniHedefTusu, tus, ctrl, alt, shift)) { BeginInvoke(() => MiniPencereSec(EkranOrtasi())); return true; }
         return false;
     }
 
@@ -139,6 +142,7 @@ public partial class AnaForm
     private bool _miniParti;
     private long? _miniDm;
     private IntPtr _miniOyun;
+    private string? _miniSurec; // kilitli olunan program (aynı programın yeni penceresi de sayılır)
     private OnPencereIzleyici? _miniIzleyici;
 
     // Sabitli DM mini sohbette ekranda görünüyorsa gelen mesaj okunmuş sayılır.
@@ -150,18 +154,23 @@ public partial class AnaForm
         var sekme = _overlay.Secili;
         long? dm = sekme == OverlayFormu.Sekme.Dm ? _overlay.DmKisi?.Id : null;
         bool zatenSabitli = _overlay.SabitliMi?.Invoke(sekme, dm) == true;
-        MiniKapat();
-        if (!zatenSabitli) MiniSabitle(_oyunPenceresi, sekme == OverlayFormu.Sekme.Parti, dm, duzenlenebilir: true);
+        if (zatenSabitli) MiniKilidiKaldir();
+        else MiniSabitle(_oyunPenceresi, sekme == OverlayFormu.Sekme.Parti, dm, duzenlenebilir: true);
         _overlay.SabitDurumunuYenile();
     }
 
     // Mini sohbeti (parti ya da bir DM) verilen pencerenin üstüne kilitler.
-    private void MiniSabitle(IntPtr pencere, bool parti, long? dm, bool duzenlenebilir)
+    // surec: pencere artık yoksa (uygulama yeniden açıldı) hangi programa kilitli olduğu. Kilit ayarlara kaydedilir.
+    private void MiniSabitle(IntPtr pencere, bool parti, long? dm, bool duzenlenebilir, string? surec = null)
     {
         MiniKapat();
         _miniParti = parti;
         _miniDm = dm;
         _miniOyun = pencere;
+        _miniSurec = (pencere != IntPtr.Zero ? Pencereler.SurecAdi(pencere) : null) ?? surec;
+        _ayarlar.MiniHedefSurec = _miniSurec;
+        _ayarlar.MiniSohbet = parti ? "parti" : $"dm:{dm}";
+        _ayarlar.Kaydet();
         MiniOlustur();
         MiniYenile();
         if (_mini is null) return;
@@ -199,7 +208,7 @@ public partial class AnaForm
             var hwnd = p.Hwnd;
             m.Ekle($"{baslik}  ·  {p.Surec}", () => BeginInvoke(() => MiniSohbetSec(hwnd, ekranNoktasi)));
         }
-        if (_mini != null) { m.Ayirici(); m.Ekle("Mini sohbeti kapat", () => { MiniKapat(); _overlay?.SabitDurumunuYenile(); }, Tema.Hata); }
+        if (_mini != null) { m.Ayirici(); m.Ekle($"Kilidi kaldır ({_miniSurec})", MiniKilidiKaldir, Tema.Hata); }
         m.Closed += (_, _) => BeginInvoke(m.Dispose);
         m.Show(ekranNoktasi);
     }
@@ -228,7 +237,7 @@ public partial class AnaForm
     {
         var m = new MiniSohbet { TusYazisi = _miniTusu.ToString() };
         _mini = m;
-        m.KapatIstendi += () => { MiniYazmaKapat(oyunaDon: true); MiniKapat(); _overlay?.SabitDurumunuYenile(); };
+        m.KapatIstendi += () => { MiniYazmaKapat(oyunaDon: true); MiniKilidiKaldir(); };
         m.Gonder += metin =>
         {
             if (_miniParti) _ = _canli.PartiMesajiGonder(metin);
@@ -254,7 +263,7 @@ public partial class AnaForm
         if (_mini is not { Visible: true } || _miniYaziyor || OverlayAcik) return false;
         var on = Pencereler.OnPencere();
         // Sadece mini sohbetin sabitlendiği oyun öndeyken: başka yerde T normal harf olarak çalışsın.
-        if (Pencereler.BizimMi(on) || (on != _miniOyun && Pencereler.SurecAdi(on) != Pencereler.SurecAdi(_miniOyun))) return false;
+        if (Pencereler.BizimMi(on) || (on != _miniOyun && Pencereler.SurecAdi(on) != _miniSurec)) return false;
         BeginInvoke(() => MiniYazmaAc(on));
         return true;
     }
@@ -281,6 +290,29 @@ public partial class AnaForm
         if (oyunaDon) Pencereler.OneGetir(_miniDonulecek);
     }
 
+    // Kullanıcı kilidi kaldırdı (X ya da menü): mini sohbet kapanır ve bir daha açılışta gelmez.
+    private void MiniKilidiKaldir()
+    {
+        MiniKapat();
+        _ayarlar.MiniHedefSurec = _ayarlar.MiniSohbet = null;
+        _ayarlar.Kaydet();
+        _overlay?.SabitDurumunuYenile();
+    }
+
+    // Uygulama açılınca kayıtlı kilidi geri kur (program şu an açık olmasa da; açılınca görünür).
+    private void MiniGeriYukle()
+    {
+        if (_mini != null || _ayarlar.MiniHedefSurec is not { Length: > 0 } surec || _ayarlar.MiniSohbet is not { } sohbet) return;
+        if (sohbet == "parti") MiniSabitle(IntPtr.Zero, parti: true, dm: null, duzenlenebilir: false, surec);
+        else if (sohbet.StartsWith("dm:") && long.TryParse(sohbet[3..], out var id)) MiniSabitle(IntPtr.Zero, parti: false, dm: id, duzenlenebilir: false, surec);
+    }
+
+    private Point EkranOrtasi()
+    {
+        var r = Screen.FromHandle(Pencereler.OnPencere()).WorkingArea;
+        return new Point(r.Left + r.Width / 2 - Tema.S(160), r.Top + r.Height / 3);
+    }
+
     private void MiniKapat()
     {
         _miniYaziyor = false;
@@ -295,7 +327,8 @@ public partial class AnaForm
         if (_mini is null) return;
         if (_miniParti)
         {
-            if (_parti is null) { MiniKapat(); _overlay?.SabitDurumunuYenile(); return; }
+            // Parti yoksa mini sohbet kapanmaz: kilit yerinde kalır, parti kurulunca dolar.
+            if (_parti is null) { _mini.Ayarla("Parti yok — overlay'den parti kur", []); return; }
             var satirlar = _partiSohbeti.Liste.TakeLast(100).Select(m =>
             {
                 var (ad, renk) = m.GonderenId == _ben.Id ? (_ben.GorunenAd, _ben.ProfilRengi)
@@ -307,7 +340,7 @@ public partial class AnaForm
         else if (_miniDm is { } id)
         {
             var kisi = _liste.Arkadaslar.FirstOrDefault(p => p.Id == id);
-            if (kisi is null) { MiniKapat(); _overlay?.SabitDurumunuYenile(); return; }
+            if (kisi is null) { _mini.Ayarla("Sohbet yükleniyor…", []); return; }
             var satirlar = _depo.Veri(Dm(id)).Liste.TakeLast(100).Select(m =>
             {
                 var p = m.GonderenId == _ben.Id ? _ben : kisi;
@@ -323,7 +356,7 @@ public partial class AnaForm
         if (_mini is null || on == _mini.Handle) return;
         // Aynı pencere ya da aynı oyunun yeni penceresi (oyun yeniden açıldıysa).
         bool oyunOnde = on == _miniOyun
-            || (on != IntPtr.Zero && !Pencereler.BizimMi(on) && Pencereler.SurecAdi(on) is { } s && s == Pencereler.SurecAdi(_miniOyun));
+            || (on != IntPtr.Zero && !Pencereler.BizimMi(on) && Pencereler.SurecAdi(on) is { } s && s == _miniSurec);
         if (oyunOnde) { if (!_mini.Visible) _mini.Show(); _mini.EnUsteGetir(); }
         else if (_mini.Visible) _mini.Hide();
     }
@@ -370,8 +403,23 @@ public partial class AnaForm
         if (OverlayAcik) { BeginInvoke(OverlayKapat); return true; }
         var on = Pencereler.OnPencere();
         bool ekipOnde = on == _anaPencere; // Kanca ayrı iş parçacığında: Handle yerine önceden saklanan değer.
-        if (!ekipOnde && (Pencereler.BizimMi(on) || !Pencereler.TamEkran(on))) return false; // Tarayıcıda vs. Ctrl+Tab normal çalışsın.
+        // Öndeki HER pencerenin üstünde açılır (tam ekran şartı yok). Sadece kendi küçük pencerelerimiz (mini sohbet,
+        // davet kartı) öndeyse açılmaz.
+        if (on == IntPtr.Zero || (!ekipOnde && Pencereler.BizimMi(on))) return false;
         BeginInvoke(() => OverlayAc(on));
+        return true;
+    }
+
+    // Overlay açıkken basılan tuşlar oyuna/öndeki programa gitmez, overlay'deki yazı kutusuna gider.
+    // (Overlay odak almıyor; bu sayede öndeki pencere arka plana düşmeden yazılabiliyor.) Kanca iş parçacığında çalışır.
+    private bool OverlayaTus(Keys tus, bool ctrl, bool alt, bool shift, char? karakter)
+    {
+        if (!OverlayAcik || _kisayolYakalaniyor) return false;
+        if (tus == Keys.Escape || Eslesir(_overlayTusu, tus, ctrl, alt, shift)) return false; // kapatma TusBasildi'de
+        if (tus is Keys.ControlKey or Keys.LControlKey or Keys.RControlKey or Keys.ShiftKey or Keys.LShiftKey or Keys.RShiftKey
+            or Keys.Menu or Keys.LMenu or Keys.RMenu or Keys.LWin or Keys.RWin or Keys.CapsLock) return false;
+        if (alt && tus == Keys.Tab) return false; // Alt+Tab Windows'un
+        BeginInvoke(() => _overlay?.TusIlet(tus, karakter));
         return true;
     }
 
@@ -383,11 +431,12 @@ public partial class AnaForm
             _perde.Tiklandi += OverlayKapat;
             _overlay = new OverlayFormu { Avatarlar = _avatarlar, Depo = _depo, Api = _api, Owner = _perde, TusYazisi = _overlayTusu.ToString() };
             _overlay.KapatIstendi += OverlayKapat;
-            _overlay.Deactivate += (_, _) => BeginInvoke(() =>
+            // Overlay odak almadığı için "Deactivate" gelmez: öndeki pencere başka bir programa geçerse (Alt+Tab) kapat.
+            _overlayIzleyici = new OnPencereIzleyici();
+            _overlayIzleyici.Degisti += h =>
             {
-                // Başka bir programa geçildiyse (Alt+Tab) overlay'i kapat. Kendi menülerimiz sayılmaz.
-                if (OverlayAcik && ActiveForm is null && !Pencereler.BizimMi(Pencereler.OnPencere())) OverlayKapat(oyunaDon: false);
-            });
+                if (OverlayAcik && h != IntPtr.Zero && h != _oyunPenceresi && !Pencereler.BizimMi(h)) OverlayKapat(oyunaDon: false);
+            };
             _overlay.DmSecildi += OverlayDmAc;
             _overlay.PartiGonder += metin => _ = _canli.PartiMesajiGonder(metin);
             _overlay.Davet += PartiyeDavetEt;
@@ -426,7 +475,8 @@ public partial class AnaForm
         if (_overlay is null || !_overlay.Acik) return;
         _overlay.Kapat();
         _perde?.Hide();
-        if (oyunaDon && _oyunPenceresi != Handle) Pencereler.OneGetir(_oyunPenceresi);
+        // Overlay odak almadığı için oyun zaten önde; sadece başka bir yere geçildiyse geri getir.
+        if (oyunaDon && _oyunPenceresi != Handle && Pencereler.OnPencere() != _oyunPenceresi && Pencereler.BizimMi(Pencereler.OnPencere())) Pencereler.OneGetir(_oyunPenceresi);
         if (_mini != null)
         {
             _mini.EtkilesimAyarla(false);
@@ -463,7 +513,7 @@ public partial class AnaForm
     {
         var menu = new KoyuMenu();
         menu.Ekle("Uygulamayı aç", PencereyiAc);
-        menu.Ekle("Mini sohbeti bir pencereye sabitle…", () => BeginInvoke(() => MiniPencereSec(Cursor.Position)));
+        menu.Ekle("Mini sohbeti bir pencereye kilitle…", () => BeginInvoke(() => MiniPencereSec(Cursor.Position)));
         menu.Ayirici();
         menu.Ekle("Çıkış", () => { _gercektenKapat = true; Close(); }, Tema.Hata);
         _tepsi = new NotifyIcon { Icon = Tema.Ikon, Text = Tema.UygulamaAdi, Visible = true, ContextMenuStrip = menu };
@@ -501,6 +551,8 @@ public partial class AnaForm
         _kanca?.Dispose();
         _kanca = null;
         MiniKapat();
+        _overlayIzleyici?.Dispose();
+        _overlayIzleyici = null;
         _overlay?.Dispose();
         _perde?.Dispose();
         _overlay = null;

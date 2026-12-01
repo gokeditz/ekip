@@ -164,13 +164,15 @@ public class KisayolPaneli : Panel
     private readonly Label _aciklama = new() { AutoSize = true, Text = "Kutuya tıkla, sonra kullanmak istediğin tuşa (ya da Ctrl/Alt/Shift + tuş) bas.", Font = Tema.Yazi(10), ForeColor = Tema.MetinIkincil };
     private readonly KisayolKutusu _overlay = new();
     private readonly KisayolKutusu _mini = new();
+    private readonly KisayolKutusu _hedef = new();
     private readonly Label _durum = new() { AutoSize = false, Font = Tema.Yazi(9.5f, kalin: true), TextAlign = ContentAlignment.MiddleLeft };
     private readonly Dugme _miniSifirla = new() { Text = "Yerini sıfırla", Tur = Dugme.Turler.Ikincil };
     private readonly BaglantiYazi _overlayVarsayilan = new() { Text = "Varsayılan" };
     private readonly BaglantiYazi _miniVarsayilan = new() { Text = "Varsayılan" };
+    private readonly BaglantiYazi _hedefVarsayilan = new() { Text = "Varsayılan" };
     private readonly List<(string baslik, string aciklama, Control kontrol, Control? ek)> _satirlar;
 
-    public event Action<Kisayol, Kisayol>? Degisti;   // (overlay, mini)
+    public event Action<Kisayol, Kisayol, Kisayol>? Degisti;   // (overlay, mini, mini hedefi)
     public event Action<bool>? YakalamaDurumu;
     public event Action? MiniyiSifirla;
 
@@ -180,14 +182,18 @@ public class KisayolPaneli : Panel
         DoubleBuffered = true;
         _satirlar =
         [
-            ("Overlay'i aç / kapat", "Oyundayken arkadaşlar, parti ve sohbetler tam ekran açılır. Sadece tam ekran bir oyun ya da uygulama öndeyken çalışır.", _overlay, _overlayVarsayilan),
+            ("Overlay'i aç / kapat", "Öndeki pencerenin (oyun, tarayıcı, ne olursa) üstünde arkadaşlar, parti ve sohbetler açılır. Öndeki pencere arka plana düşmez; overlay açıkken yazdıkların overlay'e gider.", _overlay, _overlayVarsayilan),
             ("Mini sohbete yaz", "Oyuna sabitlediğin mini sohbette yazma modunu açar. Bu sırada oyun klavye ve fareyi almaz; mini sohbeti taşıyıp boyutlandırabilir, tekerlekle kaydırabilirsin. Enter gönderir, Esc oyuna döner.", _mini, _miniVarsayilan),
+            ("Mini sohbeti bir pencereye kilitle", "Açık pencereler listelenir; birini seç, sonra hangi sohbetin (parti ya da DM) o pencerenin üstünde duracağını seç. Kilit, sen kaldırana kadar kalır; uygulamayı kapatıp açsan da hatırlanır.", _hedef, _hedefVarsayilan),
             ("Mini sohbetin yeri ve boyutu", "Mini sohbetin yerini ve boyutunu yazma modunda fareyle ayarlarsın, hatırlanır. Ekran dışında kaldıysa buradan sıfırla.", _miniSifirla, null),
         ];
-        Controls.AddRange([_baslik, _aciklama, _overlay, _mini, _durum, _miniSifirla, _overlayVarsayilan, _miniVarsayilan]);
+        Controls.AddRange([_baslik, _aciklama, _overlay, _mini, _hedef, _durum, _miniSifirla, _overlayVarsayilan, _miniVarsayilan, _hedefVarsayilan]);
 
         _overlay.Degisti += _ => Bildir();
         _mini.Degisti += _ => Bildir();
+        _hedef.Degisti += _ => Bildir();
+        _hedef.YakalamaDurumu += b => YakalamaDurumu?.Invoke(b);
+        _hedefVarsayilan.Click += (_, _) => { _hedef.Deger = Kisayol.VarsayilanMiniHedef; Bildir(); };
         _overlay.YakalamaDurumu += b => YakalamaDurumu?.Invoke(b);
         _mini.YakalamaDurumu += b => YakalamaDurumu?.Invoke(b);
         _overlayVarsayilan.Click += (_, _) => { _overlay.Deger = Kisayol.VarsayilanOverlay; Bildir(); };
@@ -195,17 +201,18 @@ public class KisayolPaneli : Panel
         _miniSifirla.Click += (_, _) => { MiniyiSifirla?.Invoke(); Durum("Mini sohbetin yeri sıfırlandı.", hata: false); };
     }
 
-    public void Yukle(Kisayol overlay, Kisayol mini)
+    public void Yukle(Kisayol overlay, Kisayol mini, Kisayol hedef)
     {
         _overlay.Deger = overlay;
         _mini.Deger = mini;
+        _hedef.Deger = hedef;
         _durum.Text = "";
     }
 
     private void Bildir()
     {
-        if (_overlay.Deger == _mini.Deger) { Durum("İki kısayol aynı olamaz.", hata: true); return; }
-        Degisti?.Invoke(_overlay.Deger, _mini.Deger);
+        if (_overlay.Deger == _mini.Deger || _overlay.Deger == _hedef.Deger || _mini.Deger == _hedef.Deger) { Durum("İki kısayol aynı olamaz.", hata: true); return; }
+        Degisti?.Invoke(_overlay.Deger, _mini.Deger, _hedef.Deger);
         Durum("Kaydedildi.", hata: false);
     }
 

@@ -27,6 +27,11 @@ public class Ayarlar
     // Kısayollar (Ayarlar > Kısayollar'dan değişir).
     public string OverlayTusu { get; set; } = Kisayol.VarsayilanOverlay.ToString();
     public string MiniTusu { get; set; } = Kisayol.VarsayilanMini.ToString();
+    public string MiniHedefTusu { get; set; } = Kisayol.VarsayilanMiniHedef.ToString();
+
+    // Mini sohbetin kilitli olduğu program (süreç adı) ve sohbet ("parti" ya da "dm:12"). Uygulama yeniden açılınca geri gelir.
+    public string? MiniHedefSurec { get; set; }
+    public string? MiniSohbet { get; set; }
 
     // Mini sohbetin yeri ve boyutu (fareyle ayarlanır, hatırlanır).
     public int[]? MiniAlan { get; set; } // [x, y, genişlik, yükseklik] ekran pikseli

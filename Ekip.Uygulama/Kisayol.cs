@@ -7,6 +7,7 @@ public record Kisayol(Keys Tus, bool Ctrl, bool Alt, bool Shift)
 {
     public static readonly Kisayol VarsayilanOverlay = new(Keys.Tab, true, false, false);
     public static readonly Kisayol VarsayilanMini = new(Keys.T, false, false, false);
+    public static readonly Kisayol VarsayilanMiniHedef = new(Keys.M, true, false, true); // Ctrl+Shift+M
 
     public override string ToString()
     {

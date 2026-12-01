@@ -67,10 +67,11 @@ public partial class AnaForm : TemaliForm
         };
         var kp = _ayarlarSayfasi.Kisayollar;
         kp.YakalamaDurumu += b => _kisayolYakalaniyor = b;
-        kp.Degisti += (o, m) =>
+        kp.Degisti += (o, m, h) =>
         {
             _ayarlar.OverlayTusu = o.ToString();
             _ayarlar.MiniTusu = m.ToString();
+            _ayarlar.MiniHedefTusu = h.ToString();
             _ayarlar.Kaydet();
             KisayollariYukle();
         };
@@ -143,6 +144,7 @@ public partial class AnaForm : TemaliForm
         GuncellemeyiBaslat();
         _ = GezinmeYukle();
         await Yenile();
+        MiniGeriYukle(); // Kilitli mini sohbet varsa geri gelsin.
     }
 
     // Yönetim sayfası sadece adminlere görünür. Sunucu admin değilse 403 döner.
@@ -289,7 +291,7 @@ public partial class AnaForm : TemaliForm
         _ayarlarAcik = true;
         _yonetimAcik = false;
         _profilDuzenleyici.Yukle(_ben);
-        _ayarlarSayfasi.Kisayollar.Yukle(_overlayTusu, _miniTusu);
+        _ayarlarSayfasi.Kisayollar.Yukle(_overlayTusu, _miniTusu, _miniHedefTusu);
         _ayarlarSayfasi.Sec(sekme);
         KenariGuncelle();
         GorunumuAyarla();
@@ -478,7 +480,7 @@ public partial class AnaForm : TemaliForm
         m.Ekle("Profili düzenle", () => AyarlariAc(AyarlarSayfasi.Sekme.Profil));
         m.Ekle("Kimliğimi kopyala", KimligiKopyala);
         m.Ekle("Kısayollar", () => AyarlariAc(AyarlarSayfasi.Sekme.Kisayollar));
-        m.Ekle("Mini sohbeti bir pencereye sabitle…", () => BeginInvoke(() => MiniPencereSec(new Point(ekranAlani.Left, ekranAlani.Top - Tema.S(8)))));
+        m.Ekle("Mini sohbeti bir pencereye kilitle…", () => BeginInvoke(() => MiniPencereSec(new Point(ekranAlani.Left, ekranAlani.Top - Tema.S(8)))));
         m.Ekle("Çıkış yap", () => CikisYapildi?.Invoke(), Tema.Hata);
         m.Closed += (_, _) => BeginInvoke(m.Dispose);
         m.Show(new Point(ekranAlani.Left, ekranAlani.Top), ToolStripDropDownDirection.AboveRight);
